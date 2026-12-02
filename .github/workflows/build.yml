@@ -1,0 +1,109 @@
+name: Build Vega Sphere
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    name: Windows VST3 + installer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -B build -A x64 -DVEGA_TESTS=ON
+
+      - name: Build
+        run: cmake --build build --config Release --target VegaSphere_VST3 VegaOfflineTest --parallel
+
+      - name: Synth self-test (every patch: audible, no NaN, no clipping, clean release)
+        run: build\VegaOfflineTest_artefacts\Release\VegaOfflineTest.exe
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          $env:VEGA_VERSION = "1.0.${{ github.run_number }}"
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\VegaSphere.iss
+
+      - name: Upload VST3
+        uses: actions/upload-artifact@v4
+        with:
+          name: VegaSphere-Windows-VST3
+          path: build/VegaSphere_artefacts/Release/VST3/
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: VegaSphere-Windows-Installer
+          path: dist/VegaSphere-Windows-Installer.exe
+
+  macos:
+    name: macOS VST3 + AU (Universal)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DVEGA_TESTS=ON
+
+      - name: Build
+        run: cmake --build build --config Release --target VegaSphere_VST3 VegaSphere_AU VegaOfflineTest --parallel
+
+      - name: Synth self-test
+        run: ./build/VegaOfflineTest_artefacts/Release/VegaOfflineTest
+
+      - name: Ad-hoc sign
+        run: |
+          codesign --force --deep -s - "build/VegaSphere_artefacts/Release/VST3/Vega Productions Sphere.vst3"
+          codesign --force --deep -s - "build/VegaSphere_artefacts/Release/AU/Vega Productions Sphere.component"
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp -R "build/VegaSphere_artefacts/Release/VST3/Vega Productions Sphere.vst3" dist/
+          cp -R "build/VegaSphere_artefacts/Release/AU/Vega Productions Sphere.component" dist/
+          cd dist && zip -r -y ../VegaSphere-macOS.zip .
+
+      - name: Upload macOS plugins
+        uses: actions/upload-artifact@v4
+        with:
+          name: VegaSphere-macOS-VST3-AU
+          path: VegaSphere-macOS.zip
+
+  release:
+    name: Publish release
+    needs: [windows, macos]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+      - name: Prepare files
+        run: |
+          cd dist
+          mv VegaSphere-Windows-Installer/VegaSphere-Windows-Installer.exe . && rmdir VegaSphere-Windows-Installer
+          for d in */; do
+            d="${d%/}"
+            inner=$(ls "$d"/*.zip 2>/dev/null | head -1)
+            if [ -n "$inner" ] && [ "$(ls -A "$d" | wc -l)" -eq 1 ]; then mv "$inner" "$d.zip"; else (cd "$d" && zip -r -y "../$d.zip" .); fi
+          done
+          ls -la
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Vega Productions Sphere - build ${{ github.run_number }}
+          make_latest: true
+          body: |
+            **Windows (FL Studio):** run **VegaSphere-Windows-Installer.exe** - it installs to `C:\Program Files\Common Files\VST3\`.
+            Or unzip **VegaSphere-Windows-VST3.zip** and copy the `.vst3` there yourself.
+            **Mac:** VegaSphere-macOS-VST3-AU.zip
+          files: |
+            dist/*.zip
+            dist/*.exe
