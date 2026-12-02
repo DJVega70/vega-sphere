@@ -19,7 +19,7 @@ jobs:
       - name: Build
         run: cmake --build build --config Release --target VegaSphere_VST3 VegaOfflineTest --parallel
 
-      - name: Synth self-test (every patch: audible, no NaN, no clipping, clean release)
+      - name: "Synth self-test - every patch audible, no NaN, no clipping, clean release"
         run: build\VegaOfflineTest_artefacts\Release\VegaOfflineTest.exe
 
       - name: Build installer
